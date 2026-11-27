@@ -23,11 +23,24 @@ layout(set = 1, binding = 0) uniform ParallelLight
 layout(set = 2, binding = 0) uniform sampler2D tex;
 
 layout(set = 3, binding = 0) uniform ShadowMatrix{
+  // xyz：从场景指向方向光源的单位方向。
+  // w：PCF 过滤模式，w < 0.5 使用单次硬比较，w >= 0.5 使用 4-tap PCF。
   vec4 light;
+
+  // 方向光相机的正交投影矩阵。本 Shader 不单独读取。
   mat4 proj;
+
+  // 世界空间到方向光观察空间的 View 矩阵。本 Shader 不单独读取。
   mat4 view;
+
+  // proj * view，将经过 receiver bias 的世界坐标转换到光源裁剪空间。
   mat4 mvp;
-  mat4 pers;
+
+  // PCF 专用参数：
+  // x：沿指向光源方向的固定 receiver bias，单位为世界空间距离；当前 0.001。
+  // y：法线偏移强度缩放系数；当前 1.0。
+  // z：一个 Shadow Map texel 对应的世界空间尺寸；当前 MapWorldSize / MapSize。
+  // w：未使用，预留。
   vec4 options;
 } shadow_matrix;
 

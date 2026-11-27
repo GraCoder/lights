@@ -24,11 +24,24 @@ layout(set = 2, binding = 0) uniform sampler2D tex;
 
 layout(set = 3, binding = 0) uniform ShadowMatrix
 {
+  // xyz：从场景指向方向光源的单位方向；本 Shader 不读取 xyz。
+  // w：VSM 过滤模式，w < 0.5 直接采样矩，w >= 0.5 使用 5x5 高斯过滤。
   vec4 light;
+
+  // 方向光相机的正交投影矩阵。本 Shader 不单独读取。
   mat4 proj;
+
+  // 世界空间到方向光观察空间的 View 矩阵。本 Shader 不单独读取。
   mat4 view;
+
+  // proj * view。VSM 的光空间坐标主要由顶点 Shader 使用该矩阵生成。
   mat4 mvp;
-  mat4 pers;
+
+  // VSM 专用参数：
+  // x：允许的最小深度方差，避免方差过小造成数值不稳定；当前 0.00002。
+  // y：漏光抑制阈值，传给 reduce_light_bleeding；当前 0.2。
+  // z：未使用，预留。
+  // w：未使用，预留。
   vec4 options;
 } shadow_matrix;
 

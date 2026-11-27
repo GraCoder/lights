@@ -94,8 +94,6 @@ set(shaders
 	shaders/texture.frag
 	shaders/depth.vert
 	shaders/depth.frag
-	shaders/depth_pers.vert
-	shaders/depth_pers.frag
 	shaders/hud.vert
 	shaders/hud.frag
 )

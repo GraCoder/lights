@@ -17,11 +17,19 @@ layout(location = 2) out vec2 vp_uv;
 layout(location = 3) out vec3 vp_suv; 
 
 layout(set = 3, binding = 0) uniform ShadowMatrix{
+  // xyz：从场景指向方向光源的单位方向；w 是 PCF/VSM 的过滤模式开关。
   vec4 light;
+
+  // 方向光相机的正交投影矩阵。本 Shader 不单独读取。
   mat4 proj;
+
+  // 世界空间到方向光观察空间的 View 矩阵。本 Shader 不单独读取。
   mat4 view;
+
+  // proj * view，将世界坐标转换到光源裁剪空间。
   mat4 mvp;
-  mat4 pers;
+
+  // 算法专用参数。本顶点 Shader 不读取；PCF 与 VSM 的具体含义见各自 frag。
   vec4 options;
 } shadow_matrix;
 

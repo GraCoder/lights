@@ -17,9 +17,16 @@ layout(location = 2) out vec2 vp_uv;
 layout(location = 3) out vec3 vp_suv; 
 
 layout(set = 2, binding = 0) uniform ShadowMatrix{
+  // xyz：从场景指向方向光源的单位方向；w 未使用。
   vec4 light;
+
+  // 方向光相机的正交投影矩阵。本 Shader 不单独读取，保留用于 CPU 结构对齐。
   mat4 proj;
+
+  // 世界空间到方向光观察空间的 View 矩阵。本 Shader 不单独读取。
   mat4 view;
+
+  // proj * view，将世界坐标直接转换到光源裁剪空间。
   mat4 mvp;
 } shadow_matrix;
 
