@@ -18,7 +18,7 @@
 namespace {
 struct Controls : osgGA::GUIEventHandler {
     float speed = 2.4f, amplitude = .065f, strength = .085f, elevation = .45f;
-    int view = 0;
+    int view = 0, surfaceMode = 1;
     float visibility = 16.f;
     bool panel = true, wire = false, pause = false, msaa = true;
     bool handle(const osgGA::GUIEventAdapter& e, osgGA::GUIActionAdapter&) override {
@@ -35,9 +35,13 @@ struct Controls : osgGA::GUIEventHandler {
                 ImGui::SameLine();
                 if (ImGui::Button("仰看水面  3")) view = 3;
                 if (ImGui::Button("水线视角  4")) view = 4;
+                ImGui::RadioButton("平面 FBM", &surfaceMode, 0);
+                ImGui::SameLine();
+                ImGui::RadioButton("几何 FBM", &surfaceMode, 1);
+                ImGui::TextDisabled("%s", surfaceMode ? "水面 307,200 三角形 · 顶点起伏" : "水面 4,800 三角形 · 仅法线起伏");
                 ImGui::SliderFloat("水下能见度", &visibility, 3, 40, "%.1f m");
                 ImGui::SliderFloat("流速", &speed, -6, 6, "%.2f m/s");
-                ImGui::SliderFloat("几何波幅", &amplitude, 0, .2f, "%.3f m");
+                ImGui::SliderFloat("波幅", &amplitude, 0, .2f, "%.3f m");
                 ImGui::SliderFloat("波纹强度", &strength, 0, .25f);
                 ImGui::SliderAngle("太阳高度", &elevation, 0, 80);
                 ImGui::Checkbox("开启抗锯齿 (4x MSAA)", &msaa);
@@ -59,15 +63,27 @@ struct Controls : osgGA::GUIEventHandler {
     }
 };
 
-osg::Shader* loadShader(osg::Shader::Type type, const char* name) {
+std::string shaderSource(const char* name) {
     auto path = std::filesystem::path(__FILE__).parent_path() / "shaders" / name;
     std::ifstream file(path);
     if (!file) throw std::runtime_error(path.string());
-    return new osg::Shader(type, std::string(std::istreambuf_iterator<char>(file), {}));
+    return std::string(std::istreambuf_iterator<char>(file), {});
 }
 
-osg::Geometry* riverMesh(bool bed) {
-    const unsigned rows = 2400, cols = bed ? 96 : 64, stride = cols + 1;
+osg::Shader* loadShader(osg::Shader::Type type, const char* name) {
+    auto source = shaderSource(name);
+    const std::string include = R"(#include "waves.glsl")";
+    auto offset = source.find(include);
+    if (offset != std::string::npos) source.replace(offset, include.size(), shaderSource("waves.glsl"));
+    return new osg::Shader(type, source);
+}
+
+enum class Mesh { Bed, Flat, Waves };
+
+osg::Geometry* riverMesh(Mesh kind) {
+    const bool bed = kind == Mesh::Bed;
+    const bool flat = kind == Mesh::Flat;
+    const unsigned rows = 2400, cols = bed ? 96 : (flat ? 1 : 64), stride = cols + 1;
     auto points = new osg::Vec3Array;
     auto flow = new osg::Vec4Array;
     auto indices = new osg::DrawElementsUInt(GL_TRIANGLES);
@@ -82,7 +98,7 @@ osg::Geometry* riverMesh(bool bed) {
         if (i) distance += (center-previous).length();
         previous = center;
         for (unsigned j=0; j<=cols; ++j) {
-            float x = .25f*j - (bed ? 12.f : 8.f);
+            float x = (flat ? 16.f : .25f)*j - (bed ? 12.f : 8.f);
             auto p = center + right*x;
             float bank = std::max(0.f,std::abs(x)-8.f);
             float z = bank*(.32f+.08f*std::sin(.35f*distance+x));
@@ -106,6 +122,9 @@ osg::Geometry* riverMesh(bool bed) {
     mesh->setTexCoordArray(0,flow);
     mesh->addPrimitiveSet(indices);
     mesh->setInitialBound(osg::BoundingBox(-54,-312,-7.f,54,312,2));
+    auto state = mesh->getOrCreateStateSet();
+    state->addUniform(new osg::Uniform("bed", bed));
+    state->addUniform(new osg::Uniform("flatSurface", flat));
     return mesh;
 }
 }
@@ -124,11 +143,9 @@ int main() {
     auto ui = new Controls;
     viewer.addEventHandler(ui);
     auto river = new osg::Geode;
-    for (bool bed : {true,false}) {
-        auto mesh = riverMesh(bed);
-        mesh->getOrCreateStateSet()->addUniform(new osg::Uniform("bed",bed));
-        river->addDrawable(mesh);
-    }
+    river->addDrawable(riverMesh(Mesh::Bed));
+    osg::ref_ptr<osg::Geometry> surfaces[] = {riverMesh(Mesh::Flat), riverMesh(Mesh::Waves)};
+    river->addDrawable(surfaces[ui->surfaceMode].get());
     auto state = river->getOrCreateStateSet();
     auto program = new osg::Program;
     program->addShader(loadShader(osg::Shader::VERTEX,"river.vert"));
@@ -158,6 +175,8 @@ int main() {
             elapsed += dt;
         }
         last = now;
+        auto surface = surfaces[ui->surfaceMode].get();
+        if (river->getDrawable(1) != surface) river->setDrawable(1, surface);
         state->setMode(GL_MULTISAMPLE_ARB,ui->msaa ? osg::StateAttribute::ON : osg::StateAttribute::OFF);
         mode->setMode(osg::PolygonMode::FRONT_AND_BACK,ui->wire ? osg::PolygonMode::LINE : osg::PolygonMode::FILL);
         waves->set(osg::Vec4(float(travel),ui->amplitude,ui->strength,ui->elevation));

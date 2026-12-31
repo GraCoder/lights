@@ -11,6 +11,8 @@ add_subdirectory(volume-cloud)
 add_subdirectory(water-fbm)
 add_subdirectory(river-fbm)
 add_subdirectory(river-fbm-deep)
+add_subdirectory(water-fft)
+add_subdirectory(river-fft-deep)
 
 
 add_subdirectory(avg-lum)

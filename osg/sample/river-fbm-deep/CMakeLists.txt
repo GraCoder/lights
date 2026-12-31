@@ -1,5 +1,5 @@
 set(target_name river-fbm-deep)
-set(shaders shaders/river.vert shaders/river.frag)
+set(shaders shaders/river.vert shaders/river.frag shaders/waves.glsl)
 add_executable(${target_name} main.cpp ${shaders})
 source_group(shaders FILES ${shaders})
 target_include_directories(${target_name} PRIVATE ${OSG_INCLUDE_DIR})

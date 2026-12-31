@@ -3,6 +3,7 @@
 // x 流动距离 (m)，y 几何波幅 (m)，z 细波强度，w 太阳高度角 (rad)
 uniform vec4 waves;
 uniform bool bed;
+uniform bool flatSurface;
 uniform float visibility; // 水下能见度 (m)
 
 in vec3 position;
@@ -10,6 +11,8 @@ in vec4 channel;
 in vec3 direction;
 in vec2 slope;
 out vec4 color;
+
+#include "waves.glsl"
 
 struct Surface {
     vec3 normal;
@@ -126,7 +129,12 @@ Surface sampleSurface(float span, float rayWidth) {
     mat2 basis = mat2(right, vec2(-right.y, right.x));
     float resolved = 1. - smoothstep(.5, 3., span);
     Surface water;
-    water.normal = normalize(vec3(-basis * (slope * resolved + waves.z * gradient), 1));
+    vec2 waveSlope = slope;
+    if (flatSurface) {
+        vec2 uv = channel.xy - vec2(0, waves.x);
+        waveSlope = surfaceWave(uv, waves.x, waves.y).yz;
+    }
+    water.normal = normalize(vec3(-basis * (waveSlope * resolved + waves.z * gradient), 1));
     water.blur = rayWidth + .055 * smoothstep(.04, 1.2, span);
     water.streak = fbm(vec3(current * vec2(.68, .18), 1.2 + .025 * waves.x), 4, pixel * .7);
     float shore = smoothstep(7., 8., abs(channel.x));
@@ -163,6 +171,10 @@ vec3 shadeSurface(float path, float eyeZ) {
     float span = path * rayWidth / max(abs(ray.z), .025);
     Surface water = sampleSurface(span, rayWidth);
     vec3 above = shadeFromAir(water, ray);
+    if (flatSurface) {
+        if (gl_FrontFacing) return above;
+        return shadeFromWater(water, ray, path, max(0., -eyeZ));
+    }
     float grazing = (1. - smoothstep(.008, .065, abs(ray.z))) * smoothstep(.16, 1.1, span);
     if (gl_FrontFacing && grazing <= 0.) return above;
 
