@@ -8,6 +8,7 @@ add_subdirectory(ssao)
 add_subdirectory(blend)
 add_subdirectory(blend2)
 add_subdirectory(volume-cloud)
+add_subdirectory(water-fbm)
 
 
 add_subdirectory(avg-lum)
