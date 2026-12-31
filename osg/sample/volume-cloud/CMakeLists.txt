@@ -7,19 +7,19 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(target_name volume-cloud)
 
 set(hdr
-	testNode.h
-	vCloudNode.h
+	VCloudNode.h
+	CloudSettings.h
 )
 
 set(src
 	main.cpp
-	testNode.cpp
-	vCloudNode.cpp
+	VCloudNode.cpp
+	CloudNoise.cpp
 )
 
 set(libs
 	OSG_LIBRARY
-	OSGDB_LIBRARY
+	OPENTHREADS_LIBRARY
 	OSGUTIL_LIBRARY
 	OSGVIEWER_LIBRARY
 	OSGGA_LIBRARY
@@ -43,9 +43,13 @@ endforeach()
 set_target_properties(${target_name} PROPERTIES FOLDER "osg/sample")
 
 set(SHADERS
-	cloud.vert
-	cloud.frag
-	noise.comp
+	shaders/cloud.vert
+	shaders/cumulus.frag
+	shaders/stratus.frag
+	shaders/cirrus.frag
+	shaders/congestus.frag
+	shaders/resolve.frag
+	shaders/composite.frag
 )
 
 source_group(shaders FILES ${SHADERS})
