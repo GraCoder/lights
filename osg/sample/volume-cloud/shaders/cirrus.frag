@@ -17,35 +17,32 @@ const float maxDistance = 65.; // km
 float heightAt(vec3 p) { return (p.z-layer.x)/layer.y; }
 vec2 field(vec3 p, float lod) { return textureLod(volume,p,lod).rg; }
 
-const mat2 strandBasis = mat2(.96,-.28,.28,.96);
-
 // Thin ice clouds. Warp the horizontal field at two scales, then shear
 // finer strands with height. Keep the vertical envelope for fly-through.
 vec2 cirrusUV(vec2 xy, float h, out vec2 bank, out vec2 curl) {
-    vec2 q = strandBasis*(xy-wind.xy);
+    vec2 q = mat2(.96,-.28,.28,.96)*(xy-wind.xy);
     bank = field(vec3(q/48.,.63),0.);
     curl = field(vec3(q/vec2(32.,15.),.23),0.);
     q.y += 1.82*(bank.r-.5) + .47*(curl.r-.5) + .05*h
          + .14*(field(vec3(q/vec2(13.,6.),.29),0.).r-.5);
     return q;
 }
-
 float cirrusDensity(vec3 p, float width) {
     float h = heightAt(p);
     vec2 bank, curl;
     vec2 q = cirrusUV(p.xy,h,bank,curl);
     float z = h-.5-.22*(curl.r-.5);
     float envelope = exp(-96.*z*z)*smoothstep(0.,.12,min(h,1.-h));
-    float mask = smoothstep(.42,.77,bank.r*.60 + curl.g*.40 + coverage-.5);
+    float mask = smoothstep(.34,.82,bank.r*.60 + curl.g*.40 + coverage-.5);
     if (mask*envelope<1e-5) return 0.;
     float texels = float(textureSize(volume,0).x)*width;
-    float sheet = field(vec3(q/vec2(47.,8.5),.64),max(0.,log2(texels/8.5))).r;
+    float sheet = field(vec3(q/vec2(62.,6.),.64),max(0.,log2(texels/6.))).r;
     float fibre = field(vec3(q/vec2(24.,1.25),.44),max(0.,log2(texels/1.25))).r;
     float filament = field(vec3(q/vec2(8.5,.52),.43),log2(texels/.52)).r;
     float wisp = field(vec3(q/vec2(18.,1.22),.31),log2(texels/1.22)).r;
-    float strand = smoothstep(.23,.84,.72*sheet+.28*fibre);
+    float strand = smoothstep(.12,.92,.48*sheet+.52*fibre);
     // Thin filaments occupy narrow bands of the advected field.
-    float ice = .22 + .90*smoothstep(.32,.68,wisp) + .66*smoothstep(.33,.67,filament);
+    float ice = .12 + .82*smoothstep(.32,.68,wisp) + .60*smoothstep(.33,.67,filament);
     return ice*mask*strand*strand*envelope;
 }
 
@@ -72,7 +69,7 @@ vec4 clouds(vec3 ray, float pixelAngle, float mu) {
     if (coverage<=0. || !intersectLayer(ray,nearT,farT)) return vec4(0.);
     float span = farT-nearT;
     float ds = span/float(primarySteps);
-    vec2 projected = abs(strandBasis*ray.xy);
+    vec2 projected = abs(mat2(.96,-.28,.28,.96)*ray.xy);
     float crossWidth = ds*max(projected.y,projected.x*.06);
     float trans = 1.;
     for (int i=0; i<primarySteps; ++i) {

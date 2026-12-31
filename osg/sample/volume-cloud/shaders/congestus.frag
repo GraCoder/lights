@@ -17,6 +17,12 @@ const float maxDistance = 65.; // km
 float heightAt(vec3 p) { return (p.z-layer.x)/layer.y; }
 vec2 field(vec3 p, float lod) { return textureLod(volume,p,lod).rg; }
 
+// Each centered RG channel contributes at most half its coefficient.
+const vec2 mediumWeight = vec2(.08,.22);
+const vec2 fineWeight = vec2(.06,.14);
+const vec2 wispWeight = vec2(.032,.061);
+const float maxDetail = dot(mediumWeight+fineWeight+wispWeight,vec2(.5));
+
 float density(vec3 p, float footprint, bool detail) {
     float h = heightAt(p);
     if (h<=0. || h>=1.) return 0.;
@@ -35,21 +41,17 @@ float density(vec3 p, float footprint, bool detail) {
     float summit = .56+.42*turret.r;
     float cap = smoothstep(.32,summit,h)*(1.-smoothstep(summit,1.,h));
     d += .22*cap*(turret.g-.32);
-    const vec2 mediumWeight = vec2(.08,.22);
-    const vec2 fineWeight = vec2(.06,.14);
-    const vec2 wispWeight = vec2(.032,.061);
-    const float onset = -.012;
-    // Each centered noise channel can add at most half its weight.
-    const float maxDetail = dot(mediumWeight+fineWeight+wispWeight,vec2(.5));
-    if (d<=onset-maxDetail) return 0.;
+    // Turbulent mist spreads sideways near the base. Keep the upper
+    // turrets sharply defined where the buoyant core rises out of it.
+    float edge = mix(.055,.012,smoothstep(.08,.42,h));
+    if (d<=-edge-maxDetail) return 0.;
     if (detail) {
         vec2 medium = field(q.yzx/5.6,max(0.,lod-log2(5.6)));
         vec2 fine = field(q.zxy/1.65 + wind*.06,max(.25,lod-log2(1.65)));
         vec2 wisps = field(q.xyz/.55 - wind*.13,max(.8,lod-log2(.55)));
-        d += (dot(wisps-.5,wispWeight) + dot(medium-.5,mediumWeight)
-            + dot(fine-.5,fineWeight));
+        d += (dot(wisps-.5,wispWeight) + dot(medium-.5,mediumWeight) + dot(fine-.5,fineWeight));
     }
-    return smoothstep(onset,.23,d)*smoothstep(0.,.06,h)*(1.-smoothstep(.8,1.,h));
+    return smoothstep(-edge,.23,d)*smoothstep(0.,.10,h)*(1.-smoothstep(.8,1.,h));
 }
 
 float shadow(vec3 p) {
@@ -83,6 +85,38 @@ bool intersectLayer(vec3 ray, out float nearT, out float farT) {
     return nearT<farT;
 }
 
+// Keep the noise bandwidth fixed when refining quadrature within a shell.
+const int filterCells = 3;
+const int samplesPerCell = 2;
+
+struct Segment {
+    float opacity;
+    vec2 moments;
+    float meanDistance;
+    float response;
+};
+
+Segment integrateSegment(vec3 ray, float t, float ds, float footprint) {
+    const int samples = filterCells*samplesPerCell;
+    // Local offsets keep the centroid stable even for thin distant segments.
+    float spacing = ds/float(samples);
+    float alpha = 0.;
+    float firstMoment = 0., secondMoment = 0., response = 0.;
+    for (int j=0; j<samples; ++j) {
+        float offset = (float(j)+.5)*spacing-.5*ds;
+        float rho = density(eye+ray*(t+offset),footprint,true);
+        float absorb = 1.-exp(-layer.z*spacing*rho);
+        float weight = (1.-alpha)*absorb;
+        firstMoment += weight*offset;
+        secondMoment += weight*offset*offset;
+        response += weight*(1.-.69*exp(-rho*6.));
+        alpha += weight;
+    }
+    if (alpha<=0.) return Segment(0.,vec2(0.),t,0.);
+    vec2 raw = vec2(alpha*t+firstMoment,alpha*t*t+2.*t*firstMoment+secondMoment);
+    return Segment(alpha,raw,t+firstMoment/alpha,response/alpha);
+}
+
 vec3 lighting(vec3 ray, float t, float forward, float response) {
     vec3 p = eye + ray*t;
     float tau = shadow(p);
@@ -93,54 +127,34 @@ vec3 lighting(vec3 ray, float t, float forward, float response) {
     return mix(haze,source,exp(-.0013*t*t));
 }
 
-// Composite one interval at its visible centroid, keeping both distance
-// moments at the actual density nodes for temporal reconstruction.
-void integrateSegment(vec3 ray, float t, float ds, float cellWidth, float pixelAngle,
-                      float forward, inout vec3 sum, inout float trans) {
-    const int samples = 3;
-    const vec3 nodes = vec3(-1./3.,0.,1./3.);
-    float footprint = max(t*pixelAngle,cellWidth/float(samples));
-    vec3 rho = vec3(0.);
-    for (int j=0; j<samples; ++j)
-        rho[j] = density(eye+ray*(t+ds*nodes[j]),footprint,true);
-    if (dot(rho,vec3(1.))<=.0003) return;
-    // Integrate opacity at each node, then light the visible centroid.
-    vec3 attenuation = exp(-layer.z*(ds/float(samples))*rho);
-    vec3 weights = vec3(1.,attenuation.x,attenuation.x*attenuation.y)*(1.-attenuation);
-    float alpha = dot(weights,vec3(1.));
-    if (alpha<1e-6) return;
-    weights /= alpha;
-    // Accumulate at the actual density nodes, before centroid lighting.
-    vec3 distances = t + ds*nodes;
-    t = dot(distances,weights);
-    moments += trans*alpha*vec2(t,dot(distances*distances,weights));
-    float response = 1.-.69*dot(weights,exp(-rho*6.));
-    vec3 source = lighting(ray,t,forward,response);
-    sum += trans*alpha*source;
-    trans *= 1.-alpha;
-}
-
 vec4 clouds(vec3 ray, float pixelAngle, float mu) {
     float nearT, farT;
     if (coverage<=0. || !intersectLayer(ray,nearT,farT)) return vec4(0.);
     float forward = .42*phase(mu,.64)+.58*phase(mu,-.24);
-    const float shellOrigin = 3.;
-    float scale = log(1.+maxDistance/shellOrigin)/float(primarySteps);
-    float first = floor(log(1.+nearT/shellOrigin)/scale);
+    float scale = log(1.+maxDistance/3.)/float(primarySteps);
+    float first = floor(log(1.+nearT/3.)/scale);
     float ratio = exp(scale);
-    float edge = shellOrigin*exp(first*scale);
+    float edge = 3.*exp(first*scale);
     float start = nearT;
     float trans = 1.;
     vec3 sum = vec3(0.);
     for (int i=0; i<primarySteps && start<farT && trans>=.001; ++i) {
         float cellWidth = edge*(ratio-1.);
         edge *= ratio;
-        float endT = min(farT,edge-shellOrigin);
+        float endT = min(farT,edge-3.);
         float ds = endT-start;
         if (ds<=0.) continue;
+        // Composite midpoint rule: adjacent nodes remain evenly spaced across
+        // each interval. Evaluate lighting once at the visible centroid.
         float t = start + .5*ds;
         start = endT;
-        integrateSegment(ray,t,ds,cellWidth,pixelAngle,forward,sum,trans);
+        float footprint = max(t*pixelAngle,cellWidth/float(filterCells));
+        Segment segment = integrateSegment(ray,t,ds,footprint);
+        if (segment.opacity<=0.) continue;
+        moments += trans*segment.moments;
+        vec3 source = lighting(ray,segment.meanDistance,forward,segment.response);
+        sum += trans*segment.opacity*source;
+        trans *= 1.-segment.opacity;
     }
     return vec4(sum,1.-trans);
 }

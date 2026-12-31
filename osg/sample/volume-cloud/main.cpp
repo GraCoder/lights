@@ -35,8 +35,7 @@ public:
     }
 
     int intervals() const {
-        const auto& p = presets[cloudType];
-        return std::clamp(int(std::ceil(quality*p.defaultSteps/96.f)),p.minSteps,p.maxSteps);
+        return presets[cloudType].intervals(quality);
     }
 
     CloudFrame frame(float distance) const {
@@ -86,7 +85,7 @@ public:
             ImGui::SameLine();
             if (ImGui::Button("恢复默认")) reset();
             ImGui::Separator();
-            ImGui::TextDisabled("WASD 移动    E / C 升降");
+            ImGui::TextDisabled("WASD / 方向键移动    E / C 升降");
             ImGui::TextDisabled("Shift 加速    拖动旋转视角");
             ImGui::PopItemWidth();
         }
@@ -97,8 +96,10 @@ public:
         const osg::Vec3d right(std::cos(yaw), -std::sin(yaw), 0);
         const osg::Vec3d forward(-right.y()*std::cos(pitch), right.x()*std::cos(pitch), std::sin(pitch));
         const osg::Vec3d vertical(0, 0, 1);
-        auto held = [&](int key) { return int(keys.count(key)); };
-        auto move = forward*(held('w')-held('s')) + right*(held('d')-held('a'))
+        using Event = osgGA::GUIEventAdapter;
+        auto held = [&](int key, int arrow = 0) { return keys.count(key) || (arrow && keys.count(arrow)); };
+        auto move = forward*(held('w',Event::KEY_Up)-held('s',Event::KEY_Down))
+                  + right*(held('d',Event::KEY_Right)-held('a',Event::KEY_Left))
                   + vertical*(held('e')-held('c'));
         if (move.normalize() > 0) eye += move * (dt * speed * (fast ? 3.0/.65 : 1.));
         eye.z() = std::max(.002, eye.z());
@@ -135,7 +136,8 @@ public:
             int key = e.getUnmodifiedKey();
             if (!key) key = e.getKey();
             if (key >= 'A' && key <= 'Z') key += 'a'-'A';
-            if (key=='w' || key=='s' || key=='a' || key=='d' || key=='e' || key=='c') {
+            if (key=='w' || key=='s' || key=='a' || key=='d' || key=='e' || key=='c' ||
+                key==Event::KEY_Up || key==Event::KEY_Down || key==Event::KEY_Left || key==Event::KEY_Right) {
                 if (e.getEventType()==Event::KEYDOWN) keys.insert(key);
                 else keys.erase(key);
                 return true;
@@ -146,10 +148,6 @@ public:
                 return true;
             }
             switch (e.getKey()) {
-            case Event::KEY_Left: coverage = std::max(0.f, coverage - .04f); break;
-            case Event::KEY_Right: coverage = std::min(1.f, coverage + .04f); break;
-            case Event::KEY_Down: elevation = std::max(.015f, elevation - .04f); break;
-            case Event::KEY_Up: elevation = std::min(1.5f, elevation + .04f); break;
             case ' ': paused = !paused; break;
             case 'q': quality = quality == 96 ? 160 : (quality == 160 ? 56 : 96); break;
             case 'r': reset(); break;
@@ -253,13 +251,11 @@ int main(int argc, char** argv) {
     viewer.addEventHandler(stats);
     auto sky = new VCloudNode;
     viewer.setSceneData(sky);
-    osg::ref_ptr<Capture> shot;
-    if (capture) shot = new Capture;
     if (!camera->getGraphicsContext()) return 1;
     viewer.realize();
     if (!viewer.isRealized()) return 1;
     if (checkModes) {
-        shot = new Capture;
+        osg::ref_ptr<Capture> shot = new Capture;
         controls->update(*camera,0.);
         sky->update(*camera,controls->frame(0));
         viewer.frame();
@@ -313,53 +309,28 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    std::cout << "F1: panel  Drag: look  WASD: fly  E/C: rise/descend  Shift: fast  Left/Right: coverage  Up/Down: sun  Space: pause wind  Q: quality  R: reset  F3: stats" << std::endl;
-
-    double windDistance = 0;
-    auto timer = osg::Timer::instance();
-    auto last = timer->tick();
-    while (!viewer.done()) {
-        auto now = timer->tick();
-        double dt = std::min(timer->delta_s(last, now), .1);
-        if (!controls->paused && !capture) windDistance += dt * controls->windSpeed * .001;
-        last = now;
-        controls->update(*camera, dt);
-        if (capture) {
-            // End a short camera move at the requested pose for reference comparisons.
-            const auto endEye = controls->eye;
-            const float endYaw = controls->yaw;
-            for (int i=(controls->temporal ? 12 : 1); i>0; --i) {
-                if (moving || turnOnly) {
-                    if (moving) controls->eye = endEye-osg::Vec3d(.5,.25,.3)*(i/60.);
-                    controls->yaw = endYaw-.35f*i/60.f;
-                    controls->update(*camera,0.);
-                }
-                sky->update(*camera,controls->frame((moving || windOnly) ? -.001f*controls->windSpeed*i/60.f : 0.f));
-                viewer.frame();
-            }
-            controls->eye = endEye;
-            controls->yaw = endYaw;
-            controls->update(*camera,0.);
-            camera->addFinalDrawCallback(shot);
-        }
-        sky->update(*camera,controls->frame(float(windDistance)));
-        viewer.frame();
-        if (!capture) continue;
+    if (capture) {
+        // Frame zero is always the requested pose. Warm up the same path
+        // backwards in time, keeping forward-only tests stationary until zero.
+        osg::ref_ptr<Capture> shot = new Capture;
         std::ofstream file(path, std::ios::binary);
+        if (!file) return 3;
+        controls->update(*camera,0.);
         const auto origin = controls->eye;
         const auto heading = controls->yaw;
-        for (int frame=0; frame<sequence; ++frame) {
-            if (frame>0) {
-                double t = moving ? frame/60. : 0.;
-                controls->eye = forwardTest ? origin+osg::Vec3d(0,forwardSpeed*frame/60.,0)
-                                            : origin+osg::Vec3d(.5,.25,.3)*t;
-                controls->yaw = heading + .35*(turnOnly ? frame/60. : t);
-                controls->update(*camera,0.);
-                double windTime = windOnly ? frame/60. : t;
-                sky->update(*camera,controls->frame(float(.001*controls->windSpeed*windTime)));
-                viewer.frame();
-                if (viewer.done()) return 1;
-            }
+        const int warmup = controls->temporal ? 12 : 1;
+        for (int frame=-warmup; frame<sequence; ++frame) {
+            double t = frame/60.;
+            if (moving) controls->eye = origin + osg::Vec3d(.5,.25,.3)*t;
+            if (forwardTest) controls->eye = origin + osg::Vec3d(0,forwardSpeed*std::max(frame,0)/60.,0);
+            if (moving || turnOnly) controls->yaw = heading + .35*t;
+            float distance = (moving || windOnly) ? float(.001*controls->windSpeed*t) : 0.f;
+            controls->update(*camera,0.);
+            if (frame==0) camera->addFinalDrawCallback(shot);
+            sky->update(*camera,controls->frame(distance));
+            viewer.frame();
+            if (viewer.done()) return 1;
+            if (frame<0) continue;
             auto img = shot->image.get();
             if (!img->valid()) return 2;
             file << "P6 " << img->s() << ' ' << img->t() << " 255" << char(10);
@@ -368,6 +339,21 @@ int main(int argc, char** argv) {
             if (!file) return 3;
         }
         return 0;
+    }
+
+    std::cout << "F1: panel  Drag: look  WASD/arrows: fly  E/C: rise/descend  Shift: fast  Space: pause wind  Q: quality  R: reset  F3: stats" << std::endl;
+
+    double windDistance = 0;
+    auto timer = osg::Timer::instance();
+    auto last = timer->tick();
+    while (!viewer.done()) {
+        auto now = timer->tick();
+        double dt = std::min(timer->delta_s(last, now), .1);
+        if (!controls->paused) windDistance += dt * controls->windSpeed * .001;
+        last = now;
+        controls->update(*camera, dt);
+        sky->update(*camera,controls->frame(float(windDistance)));
+        viewer.frame();
     }
     return 0;
 }
